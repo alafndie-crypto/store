@@ -4438,14 +4438,14 @@ function shortEnglishDate(value){
   return isNaN(d.getTime()) ? String(value) : new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'short',year:'numeric'}).format(d);
 }
 function shortEnglishVoucherHTML(rec){
-  var tax = rec.showTax === true, factor = tax ? (1 + VAT_RATE) : 1;
+  var tax = rec.showTax !== false, factor = tax ? (1 + VAT_RATE) : 1;
   var rows = rec.items.map(function(it, i){
     var price = Number(it.price || 0), qty = Number(it.qty || 0);
     var unit = it.unit === 'dozen' ? 'dozen' : 'piece';
     return '<tr><td>'+(i+1)+'</td><td>'+esc(it.itemNo || '—')+'</td><td>'+esc(it.itemName || '—')+'</td>'+
       '<td>'+esc(qty)+' '+unit+(qty===1?'':'s')+'</td>'+
       '<td>'+money(price)+' '+esc(curCode(rec.currency))+'</td>'+
-      (tax ? '<td>'+money(price*factor)+' '+esc(curCode(rec.currency))+'</td>' : '')+
+      (tax ? '<td>'+money(price*VAT_RATE)+' '+esc(curCode(rec.currency))+'</td>' : '')+
       '<td>'+money(price*qty*factor)+' '+esc(curCode(rec.currency))+'</td></tr>';
   }).join('');
   var totalQty = rec.items.reduce(function(sum,it){ return sum + Number(it.qty || 0); },0);
@@ -4459,10 +4459,15 @@ function shortEnglishVoucherHTML(rec){
     ['Notice Status', rec.editedAt ? 'Edited' : 'Original'],
     ['Currency', esc(shortEnglishCurrency(rec.currency))]
   ].map(function(m){ return '<div><b>'+m[0]+'</b>'+m[1]+'</div>'; }).join('');
-  var table = '<table class="v-table"><thead><tr><th>No.</th><th>Item No.</th><th>Item Name</th><th>Quantity</th><th>Unit Price</th>'+
-    (tax ? '<th>Unit Price Incl. VAT</th>' : '')+
+  var totalBeforeTax = rec.items.reduce(function(sum,it){ return sum + Number(it.price||0)*Number(it.qty||0); },0);
+  var totalVat = totalBeforeTax * VAT_RATE;
+  var totalInclVat = totalBeforeTax + totalVat;
+  var table = '<table class="v-table"><thead><tr><th>No.</th><th>Item No.</th><th>Item Name</th><th>Quantity</th><th>Price Before VAT</th>'+
+    (tax ? '<th>VAT 15%</th>' : '')+
     '<th>'+(tax ? 'Total Incl. VAT' : 'Total Amount')+'</th></tr></thead><tbody>'+rows+
-    '<tr><td colspan="3">Grand Total</td><td>'+money(totalQty)+'</td><td></td>'+(tax?'<td></td>':'')+'<td>'+money(total)+' '+esc(curCode(rec.currency))+'</td></tr></tbody></table>';
+    '<tr><td colspan="3">Grand Total</td><td>'+money(totalQty)+'</td><td>'+money(totalBeforeTax)+' '+esc(curCode(rec.currency))+'</td>'+
+    (tax?'<td>'+money(totalVat)+' '+esc(curCode(rec.currency))+'</td>':'')+
+    '<td>'+money(tax ? totalInclVat : totalBeforeTax)+' '+esc(curCode(rec.currency))+'</td></tr></tbody></table>';
   var notes = rec.notes ? '<div class="v-notes"><b>General Notes:</b> '+esc(rec.notes)+'</div>' : '';
   var edited = rec.editedAt ? '<div class="v-notes"><b>Last Updated:</b> '+esc(shortEnglishDate(rec.editedAt.slice(0,10)))+'</div>' : '';
   return '<div class="voucher-page" style="direction:ltr;text-align:left;font-family:Arial,Helvetica,sans-serif;">'+
@@ -4667,21 +4672,29 @@ function dmgVoucherHTML(rec){
 }
 
 function shortVoucherHTML(rec){
-  var sym = curSym(rec.currency), tax = rec.showTax === true, k = tax ? (1+VAT_RATE) : 1;
+  // سعر الصنف المسجل هو السعر قبل الضريبة؛ تُعرض الضريبة 15% والإجمالي شامل الضريبة دون تكرار سعر الوحدة الشامل.
+  var sym = curSym(rec.currency), tax = rec.showTax !== false;
   var rows = rec.items.map(function(it, i){
     var price = Number(it.price||0), qty = Number(it.qty||0);
+    var vatPerUnit = price * VAT_RATE;
     return '<tr><td>'+(i+1)+'</td><td>'+esc(it.itemNo)+'</td><td>'+esc(it.itemName||'—')+'</td>' +
       '<td>'+esc(it.qty)+' '+unitLabel(it.unit)+'</td>' +
       '<td>'+money(price)+' '+sym+'</td>' +
-      (tax ? '<td>'+money(price*k)+' '+sym+'</td>' : '') +
-      '<td>'+money(price*qty*k)+' '+sym+'</td></tr>';
+      (tax ? '<td>'+money(vatPerUnit)+' '+sym+'</td>' : '') +
+      '<td>'+money(price*qty*(tax ? 1+VAT_RATE : 1))+' '+sym+'</td></tr>';
   }).join('');
   var totalQty = rec.items.reduce(function(s,it){ return s+Number(it.qty||0); },0);
-  var total = rec.items.reduce(function(s,it){ return s+(Number(it.price||0)*Number(it.qty||0)*k); },0);
-  var table = '<table class="v-table"><thead><tr><th>م</th><th>رقم الصنف</th><th>اسم الصنف</th><th>الكمية</th><th>سعر البضاعة</th>' +
-    (tax ? '<th>السعر مع الضريبة</th>' : '') +
+  var totals = rec.items.reduce(function(s,it){
+    var line = Number(it.price||0) * Number(it.qty||0);
+    s.beforeTax += line; s.vat += line * VAT_RATE; s.withVat += line * (1+VAT_RATE);
+    return s;
+  }, {beforeTax:0, vat:0, withVat:0});
+  var table = '<table class="v-table"><thead><tr><th>م</th><th>رقم الصنف</th><th>اسم الصنف</th><th>الكمية</th><th>السعر قبل الضريبة</th>' +
+    (tax ? '<th>الضريبة 15%</th>' : '') +
     '<th>'+(tax?'الإجمالي شامل الضريبة':'الإجمالي')+'</th></tr></thead>' +
-    '<tbody>'+rows+'<tr><td colspan="3">الإجمالي</td><td>'+totalQty+'</td><td></td>'+(tax?'<td></td>':'')+'<td>'+money(total)+' '+sym+'</td></tr></tbody></table>';
+    '<tbody>'+rows+'<tr><td colspan="3">الإجمالي</td><td>'+totalQty+'</td><td>'+money(totals.beforeTax)+' '+sym+'</td>' +
+    (tax?'<td>'+money(totals.vat)+' '+sym+'</td>':'')+
+    '<td>'+money(tax ? totals.withVat : totals.beforeTax)+' '+sym+'</td></tr></tbody></table>';
   var sign = '<div class="v-sign">' +
     '<div>توقيع مستلم البضاعة<div class="line">الاسم / التوقيع</div></div>' +
     '<div>توقيع مسؤول الفرع<div class="line">الاسم / التوقيع</div></div>' +
